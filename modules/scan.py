@@ -22,6 +22,7 @@ from modules.utils import (
     Severity,
     console,
     format_flag,
+    resolve_user_home as _resolve_user_home,
 )
 
 SCAN_AREAS: tuple[str, ...] = ("process", "network", "startup", "system")
@@ -39,21 +40,6 @@ def _get_area_collectors(use_stderr: bool = False) -> list[tuple[str, str, Calla
         ("startup", "Checking startup items...", startup.collect_findings),
         ("system", "Checking system health...", syscheck.collect_findings),
     ]
-
-
-def _resolve_user_home() -> Path:
-    """Return real user's home directory, using SUDO_USER when run via sudo."""
-    sudo_user = os.environ.get("SUDO_USER", "").strip()
-    if sudo_user and sudo_user != "root":
-        try:
-            import pwd
-
-            return Path(pwd.getpwnam(sudo_user).pw_dir)
-        except (ImportError, KeyError):
-            expanded = Path(f"~{sudo_user}").expanduser()
-            if str(expanded) != f"~{sudo_user}":
-                return expanded
-    return Path.home()
 
 
 def get_reports_dir() -> Path:

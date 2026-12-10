@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
-from modules.utils import SEVERITY_COLORS, SEVERITY_PRIORITY, Severity
+from modules.utils import SEVERITY_COLORS, SEVERITY_PRIORITY, Severity, resolve_user_home
 
 AREA_PREFIXES: dict[str, str] = {
     "process": "PRC",
@@ -149,3 +151,90 @@ def get_score_color(score: int) -> str:
     if score >= 70:
         return SEVERITY_COLORS[Severity.WARNING]
     return SEVERITY_COLORS[Severity.DANGER]
+
+
+def _finding_from_dict(raw: dict) -> Finding | None:
+    """Convert a JSON dictionary back into a Finding object safely."""
+    fid = str(raw.get("id", "")).strip()
+    if not fid:
+        return None
+    try:
+        level = Severity(str(raw.get("level", "INFO")).upper())
+    except ValueError:
+        level = Severity.INFO
+    return Finding(
+        id=fid,
+        area=str(raw.get("area", "system")),
+        level=level,
+        title=str(raw.get("title", "")),
+        detail=str(raw.get("detail", "")),
+        fix=str(raw.get("fix", "")),
+        key=str(raw.get("key", "")),
+        ref=str(raw.get("ref", "")),
+    )
+
+
+def _find_in_newest_report(target_id: str, reports_dir: Path) -> Finding | None:
+    """Look up a finding ID (case-insensitive) in the newest JSON report file."""
+    if not reports_dir.is_dir():
+        return None
+    try:
+        report_files = sorted(
+            (p for p in reports_dir.glob("*.json") if p.is_file()),
+            key=lambda p: (p.stat().st_mtime, p.name),
+            reverse=True,
+        )
+    except OSError:
+        return None
+
+    if not report_files:
+        return None
+
+    newest = report_files[0]
+    try:
+        data = json.loads(newest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    for item in data.get("findings", []):
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("id", "")).strip().upper() == target_id:
+            return _finding_from_dict(item)
+    return None
+
+
+def find_finding(
+    finding_id: str,
+    reports_dir: Path | None = None,
+) -> Finding | None:
+    """Find a Finding by ID (case-insensitive) in newest report or live host checks."""
+    target_id = finding_id.strip().upper()
+    if not target_id:
+        return None
+
+    target_dir = reports_dir if reports_dir is not None else (resolve_user_home() / ".guard" / "reports")
+    from_report = _find_in_newest_report(target_id, target_dir)
+    if from_report is not None:
+        return from_report
+
+    # Fall back to live host collectors (not web or code, which need a target).
+    from modules import net, procs, startup, syscheck
+
+    live_findings: list[Finding] = []
+    for collector in (
+        procs.collect_findings,
+        net.collect_findings,
+        startup.collect_findings,
+        syscheck.collect_findings,
+    ):
+        try:
+            live_findings.extend(collector())
+        except Exception:
+            continue
+
+    for finding in group_findings(live_findings):
+        if finding.id.strip().upper() == target_id:
+            return finding
+
+    return None

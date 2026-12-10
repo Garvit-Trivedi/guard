@@ -7,17 +7,15 @@ import argparse
 from collections.abc import Sequence
 
 from modules.code import ONLY_CHOICES, run_code
+from modules.explain import run_explain
+from modules.fix import run_fix
+from modules.llm import DEFAULT_MODEL
 from modules.net import run_net
 from modules.procs import run_procs
 from modules.scan import SCAN_AREAS, run_scan
 from modules.startup import run_startup
 from modules.watch import DEFAULT_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS, run_watch
 from modules.web import WEB_STACKS, run_web
-
-PLACEHOLDER_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("explain", "Explain security findings"),
-    ("fix", "Apply recommended fixes"),
-)
 
 
 def positive_int(value: str) -> int:
@@ -239,9 +237,50 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print only alerts without per-cycle status lines",
     )
 
-    # Placeholder subcommands for future modules.
-    for name, help_text in PLACEHOLDER_COMMANDS:
-        subparsers.add_parser(name, help=help_text)
+    # Implemented subcommand: explain
+    explain_parser = subparsers.add_parser(
+        "explain",
+        help="Explain a security finding in plain English",
+    )
+    explain_parser.add_argument(
+        "finding_id",
+        metavar="ID",
+        help="Finding ID (e.g. FW-449, PRC-001)",
+    )
+    explain_parser.add_argument(
+        "--ai",
+        action="store_true",
+        dest="use_ai",
+        help="Also ask local Ollama (127.0.0.1:11434) for an explanation",
+    )
+    explain_parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=f"Local Ollama model name (default: {DEFAULT_MODEL})",
+    )
+    explain_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output explanation as JSON",
+    )
+
+    # Implemented subcommand: fix
+    fix_parser = subparsers.add_parser(
+        "fix",
+        help="Preview or run a safe fix for a finding",
+    )
+    fix_parser.add_argument(
+        "finding_id",
+        metavar="ID",
+        help="Finding ID (e.g. FW-449, SYS-538)",
+    )
+    fix_parser.add_argument(
+        "--run",
+        action="store_true",
+        dest="execute",
+        help="Execute the fix after confirmation (default is dry run)",
+    )
 
     return parser
 
@@ -307,8 +346,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             quiet=args.quiet,
         )
 
-    # All placeholder subcommands print "Not implemented yet".
-    print("Not implemented yet")
+    if args.command == "explain":
+        return run_explain(
+            finding_id=args.finding_id,
+            use_ai=args.use_ai,
+            model=args.model,
+            as_json=args.as_json,
+        )
+
+    if args.command == "fix":
+        return run_fix(
+            finding_id=args.finding_id,
+            execute=args.execute,
+        )
+
     return 0
 
 
