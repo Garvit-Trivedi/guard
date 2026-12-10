@@ -236,10 +236,10 @@ def test_json_output_is_valid_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert parsed["summary"] == {"total_processes": 2, "warnings": 0, "dangers": 1}
 
 
-def test_guard_net_prints_not_implemented_and_exits_zero() -> None:
-    """11. Running 'python guard.py net' prints 'Not implemented yet' and exits 0."""
+def test_guard_placeholder_prints_not_implemented_and_exits_zero() -> None:
+    """11. Running a placeholder command prints 'Not implemented yet' and exits 0."""
     result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "guard.py"), "net"],
+        [sys.executable, str(REPO_ROOT / "guard.py"), "startup"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

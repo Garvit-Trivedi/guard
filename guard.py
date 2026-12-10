@@ -6,10 +6,10 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 
+from modules.net import run_net
 from modules.procs import run_procs
 
 PLACEHOLDER_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("net", "Inspect active network connections"),
     ("startup", "Inspect startup programs and services"),
     ("scan", "Scan files and folders for threats"),
     ("web", "Analyze web and browser security"),
@@ -61,6 +61,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output results as JSON instead of a table",
     )
 
+    # Implemented subcommand: net
+    net_parser = subparsers.add_parser(
+        "net",
+        help="Inspect active network connections",
+    )
+    net_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output results as JSON instead of a table",
+    )
+    net_parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="show_all",
+        help="Include loopback and private LAN connections",
+    )
+    net_parser.add_argument(
+        "--listening",
+        action="store_true",
+        help="Show listening ports instead of active connections",
+    )
+    net_parser.add_argument(
+        "--update-blocklist",
+        action="store_true",
+        dest="refresh_blocklist",
+        help="Force a blocklist refresh and exit",
+    )
+
     # Placeholder subcommands for future modules.
     for name, help_text in PLACEHOLDER_COMMANDS:
         subparsers.add_parser(name, help=help_text)
@@ -79,6 +108,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "procs":
         run_procs(top=args.top, sort_by=args.sort, as_json=args.as_json)
+        return 0
+
+    if args.command == "net":
+        run_net(
+            as_json=args.as_json,
+            show_all=args.show_all,
+            listening=args.listening,
+            refresh_blocklist=args.refresh_blocklist,
+        )
         return 0
 
     # All placeholder subcommands print "Not implemented yet".

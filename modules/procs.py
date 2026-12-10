@@ -114,14 +114,16 @@ class ProcessSummary:
 ProcessRule = Callable[[ProcessRecord], tuple[Severity, str] | None]
 
 
-def _is_allowlisted(exe: str) -> bool:
+def is_allowlisted(exe: str) -> bool:
     """Return True if exe starts with any trusted prefix in TRUSTED_PATH_PREFIXES."""
     normalized_exe = exe.replace("\\", "/")
     for prefix in TRUSTED_PATH_PREFIXES:
         normalized_prefix = prefix.replace("\\", "/").rstrip("/")
         if not normalized_prefix:
             continue
-        is_windows_path = os.name == "nt" or (len(normalized_prefix) >= 2 and normalized_prefix[1] == ":")
+        is_windows_path = os.name == "nt" or (
+            len(normalized_prefix) >= 2 and normalized_prefix[1] == ":"
+        )
         candidate = normalized_exe.lower() if is_windows_path else normalized_exe
         target = normalized_prefix.lower() if is_windows_path else normalized_prefix
         if candidate == target or candidate.startswith(target + "/"):
@@ -135,19 +137,23 @@ def _get_dir_parts(exe: str) -> list[str]:
     return parts[:-1]
 
 
+def is_temp_path(exe: str) -> bool:
+    """Return True if exe is inside a Temp, AppData\\Local\\Temp, or /tmp folder."""
+    if not exe or is_allowlisted(exe):
+        return False
+    return any(part in TEMP_DIRS for part in _get_dir_parts(exe))
+
+
 def rule_temp_folder(proc: ProcessRecord) -> tuple[Severity, str] | None:
     """Flag processes running from a Temp, AppData\\Local\\Temp, or /tmp folder."""
-    if not proc.exe or _is_allowlisted(proc.exe):
-        return None
-
-    if any(part in TEMP_DIRS for part in _get_dir_parts(proc.exe)):
+    if is_temp_path(proc.exe or ""):
         return (Severity.DANGER, "Runs from temp folder")
     return None
 
 
 def rule_downloads_folder(proc: ProcessRecord) -> tuple[Severity, str] | None:
     """Flag processes running from a Downloads folder with a warning."""
-    if not proc.exe or _is_allowlisted(proc.exe):
+    if not proc.exe or is_allowlisted(proc.exe):
         return None
 
     if any(part in DOWNLOADS_DIRS for part in _get_dir_parts(proc.exe)):
