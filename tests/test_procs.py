@@ -239,7 +239,7 @@ def test_json_output_is_valid_json(capsys: pytest.CaptureFixture[str]) -> None:
 def test_guard_placeholder_prints_not_implemented_and_exits_zero() -> None:
     """11. Running a placeholder command prints 'Not implemented yet' and exits 0."""
     result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "guard.py"), "startup"],
+        [sys.executable, str(REPO_ROOT / "guard.py"), "code"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

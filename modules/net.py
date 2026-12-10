@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import socket
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from modules.blocklist import load_blocklist, update_blocklist
+from modules.findings import Finding, create_finding
 from modules.procs import is_temp_path
 from modules.utils import (
     SEVERITY_COLORS,
@@ -67,6 +69,7 @@ class ListeningRecord:
     local_ip: str
     local_port: int
     status: str
+    protocol: str = "tcp"
     severity: Severity = Severity.INFO
     reason: str = ""
 
@@ -351,6 +354,7 @@ def scan_listening(
 
         local_ip = getattr(conn.laddr, "ip", None) or conn.laddr[0]
         local_port = int(getattr(conn.laddr, "port", None) or conn.laddr[1])
+        protocol = "udp" if getattr(conn, "type", None) == socket.SOCK_DGRAM else "tcp"
         program, _, _ = _resolve_process_info(conn.pid, proc_cache)
 
         if _is_loopback_ip(local_ip):
@@ -370,6 +374,7 @@ def scan_listening(
                 local_ip=local_ip,
                 local_port=local_port,
                 status=conn.status,
+                protocol=protocol,
                 severity=severity,
                 reason=reason,
             )
@@ -454,6 +459,67 @@ def render_listening_table(
 
     console.print(table)
     _print_summary(summary)
+
+
+def _connection_fix_advice(reason: str) -> str:
+    """Return suggested fix advice for a flagged network connection."""
+    lower = reason.lower()
+    if "blocklist" in lower:
+        return "Block this remote IP in your firewall and investigate the program."
+    if "suspicious port" in lower:
+        return "Verify why this program is connecting to a suspicious port."
+    if "temp-folder" in lower:
+        return "Stop the process and delete the temporary executable if untrusted."
+    if "too many connections" in lower:
+        return "Inspect why this program opened so many connections to one IP."
+    return "Inspect this network connection."
+
+
+def collect_findings(use_stderr: bool = False) -> list[Finding]:
+    """Scan active connections and listening ports, returning WARNING/DANGER findings."""
+    update_blocklist(force=False, use_stderr=use_stderr)
+    blocklist = load_blocklist()
+    findings: list[Finding] = []
+
+    connections, _ = scan_connections(
+        show_all=False,
+        blocklist=blocklist,
+        use_stderr=use_stderr,
+    )
+    for rec in connections:
+        if rec.severity not in (Severity.WARNING, Severity.DANGER):
+            continue
+        title = f"{rec.program} -> {rec.remote_ip}:{rec.remote_port} ({rec.reason})"
+        detail = f"pid={rec.pid if rec.pid is not None else '?'}, status={rec.status}"
+        findings.append(
+            create_finding(
+                area="network",
+                level=rec.severity,
+                title=title,
+                detail=detail,
+                fix=_connection_fix_advice(rec.reason),
+                key=f"{rec.program}:{rec.remote_ip}:{rec.remote_port}:{rec.reason}",
+            )
+        )
+
+    listeners, _ = scan_listening(blocklist=blocklist, use_stderr=use_stderr)
+    for rec in listeners:
+        if rec.severity not in (Severity.WARNING, Severity.DANGER):
+            continue
+        title = f"{rec.program} listening on {rec.local_ip}:{rec.local_port} ({rec.reason})"
+        detail = f"pid={rec.pid if rec.pid is not None else '?'}, status={rec.status}"
+        findings.append(
+            create_finding(
+                area="network",
+                level=rec.severity,
+                title=title,
+                detail=detail,
+                fix="Bind the service to 127.0.0.1 if external network access is not needed.",
+                key=f"{rec.protocol}:{rec.local_port}",
+            )
+        )
+
+    return findings
 
 
 def run_net(

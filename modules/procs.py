@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import heapq
 import json
 import os
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 import psutil
 from rich.table import Table
 
+from modules.findings import Finding, create_finding
 from modules.utils import (
     SEVERITY_COLORS,
     SEVERITY_PRIORITY,
@@ -65,6 +67,16 @@ SYSTEM_USERNAMES = {
     "nt authority\\local service",
     "nt authority\\network service",
 }
+# Known setuid/PAM helper binaries whose exe path is often unreadable without root.
+KNOWN_HELPERS: set[str] = {
+    "fusermount3",
+    "fusermount",
+    "(sd-pam)",
+    "sudo",
+    "su",
+    "passwd",
+    "unix_chkpwd",
+}
 
 
 @dataclass(slots=True)
@@ -79,6 +91,9 @@ class ProcessRecord:
     is_system: bool
     severity: Severity = Severity.INFO
     reason: str = ""
+    username: str = ""
+    exe_access_denied: bool = False
+    cmdline_empty: bool = False
 
     def to_dict(self) -> dict[str, int | float | str]:
         """Convert this record into a JSON-serializable dictionary."""
@@ -240,8 +255,17 @@ def _read_process_record(proc: psutil.Process) -> ProcessRecord | None:
 
         try:
             exe = proc.exe() or ""
+            exe_access_denied = False
         except psutil.AccessDenied:
             exe = ""
+            exe_access_denied = True
+
+        cmdline_empty = False
+        if not exe:
+            try:
+                cmdline_empty = not proc.cmdline()
+            except (psutil.AccessDenied, AttributeError):
+                cmdline_empty = False
 
         try:
             mem_info = proc.memory_info()
@@ -275,6 +299,9 @@ def _read_process_record(proc: psutil.Process) -> ProcessRecord | None:
         ram_mb=ram_mb,
         cpu_percent=cpu_percent,
         is_system=system_flag,
+        username=username,
+        exe_access_denied=exe_access_denied,
+        cmdline_empty=cmdline_empty,
     )
 
 
@@ -369,6 +396,104 @@ def render_procs_table(
         f"[{SEVERITY_COLORS[Severity.WARNING]}]Warnings: {summary.warnings}[/] | "
         f"[{SEVERITY_COLORS[Severity.DANGER]}]Dangers: {summary.dangers}[/]"
     )
+
+
+def _process_fix_advice(reason: str) -> str:
+    """Return practical fix advice for a flagged process."""
+    lower = reason.lower()
+    if "temp" in lower or "downloads" in lower:
+        return "Stop the process if unexpected; move trusted apps to a standard folder."
+    if "cannot read program path" in lower:
+        return "Re-run with sudo / Administrator or inspect this process manually."
+    if "high resource usage" in lower:
+        return "Check whether high CPU/RAM usage is expected or close the process."
+    return "Inspect this process and terminate it if unrecognized."
+
+
+def _current_username() -> str:
+    """Return the current OS username in lowercase without domain prefix."""
+    try:
+        user = getpass.getuser()
+    except OSError:
+        user = os.environ.get("USER") or os.environ.get("USERNAME") or ""
+    return user.split("\\")[-1].strip().lower()
+
+
+def _is_root_user() -> bool:
+    """Return True when running with root privileges on POSIX."""
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def collect_findings(
+    cpu_sample_interval: float = 0.1,
+    rules: list[ProcessRule] = PROCESS_RULES,
+) -> list[Finding]:
+    """Scan all running processes and return Finding objects for WARNING/DANGER rows."""
+    if cpu_sample_interval > 0:
+        _prime_cpu_counters()
+        time.sleep(cpu_sample_interval)
+
+    current_user = _current_username()
+    is_root = _is_root_user()
+    summary = ProcessSummary()
+    findings: list[Finding] = []
+    other_user_denied_count = 0
+
+    for record in _stream_processes(summary=summary, rules=rules):
+        if record.severity not in (Severity.WARNING, Severity.DANGER):
+            continue
+
+        proc_user = record.username.split("\\")[-1].strip().lower()
+        belongs_to_current_user = bool(proc_user) and proc_user == current_user
+        is_known_helper = record.name.strip().lower() in KNOWN_HELPERS
+
+        # Suppress "Cannot read program path" WARNING for other users, known helpers, or empty cmdline.
+        if "Cannot read program path" in record.reason and (
+            not belongs_to_current_user or is_known_helper or record.cmdline_empty
+        ):
+            if (
+                (record.exe_access_denied and not belongs_to_current_user)
+                or is_known_helper
+                or record.cmdline_empty
+            ):
+                other_user_denied_count += 1
+            non_path_rules = [r for r in rules if r is not rule_missing_exe]
+            evaluate_process(record, rules=non_path_rules)
+            if record.severity not in (Severity.WARNING, Severity.DANGER):
+                continue
+
+        title = f"{record.name}: {record.reason}"
+        detail = (
+            f"pid={record.pid}, exe={record.exe or '-'}, "
+            f"ram={record.ram_mb:.1f} MB, cpu={record.cpu_percent:.1f}%"
+        )
+        findings.append(
+            create_finding(
+                area="process",
+                level=record.severity,
+                title=title,
+                detail=detail,
+                fix=_process_fix_advice(record.reason),
+                key=f"{record.name}:{record.reason}",
+            )
+        )
+
+    if other_user_denied_count > 0:
+        findings.append(
+            create_finding(
+                area="process",
+                level=Severity.INFO,
+                title=(
+                    f"{other_user_denied_count} processes owned by other users "
+                    "could not be inspected (run with sudo for a full check)"
+                ),
+                detail=f"access_denied_count={other_user_denied_count}",
+                fix="sudo $(which python) guard.py scan",
+                key="other-users-access-denied",
+            )
+        )
+
+    return findings
 
 
 def run_procs(
