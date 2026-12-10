@@ -341,3 +341,27 @@ def test_cli_net_json_and_update_blocklist_flags(capsys: pytest.CaptureFixture[s
     mock_force.assert_called_once_with(force=True, use_stderr=False)
     mock_net.assert_not_called()
     assert "2 IPs loaded" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("status_code", [401, 403, 410])
+def test_update_blocklist_401_403_410_warns_once_and_keeps_cache(
+    status_code: int,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Feodo 401/403/410 prints one clear message and keeps the existing cached file."""
+    cached_file = tmp_path / "feodo.txt"
+    cached_file.write_text("9.9.9.9\n", encoding="utf-8")
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = status_code
+
+    with patch("modules.blocklist.requests.get", return_value=mock_resp) as mock_get:
+        result = update_blocklist(force=True, blocklist_dir=tmp_path)
+
+    mock_get.assert_called_once_with(FEODO_URL, timeout=10)
+    assert result == cached_file
+    assert cached_file.read_text(encoding="utf-8") == "9.9.9.9\n"
+    out = capsys.readouterr().out
+    assert f"HTTP {status_code}" in out
+    assert "Using cached blocklist." in out

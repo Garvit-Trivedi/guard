@@ -11,7 +11,7 @@ from pathlib import Path
 import psutil
 
 from modules.findings import Finding, create_finding
-from modules.utils import Severity
+from modules.utils import Severity, sudo_scan_hint
 
 COMMAND_TIMEOUT_SECONDS = 5
 APT_TIMEOUT_SECONDS = 20
@@ -105,7 +105,7 @@ def check_firewall_linux() -> list[Finding]:
                 level=Severity.INFO,
                 title="Could not check firewall (run with sudo)",
                 detail="Firewall check requires root privileges",
-                fix="sudo $(which python) guard.py scan",
+                fix=sudo_scan_hint("system"),
                 key="firewall",
             )
         ]

@@ -20,6 +20,7 @@ from modules.utils import (
     Severity,
     console,
     format_flag,
+    sudo_scan_hint,
 )
 
 # Trusted program path prefixes that are never flagged by folder rules.
@@ -488,7 +489,7 @@ def collect_findings(
                     "could not be inspected (run with sudo for a full check)"
                 ),
                 detail=f"access_denied_count={other_user_denied_count}",
-                fix="sudo $(which python) guard.py scan",
+                fix=sudo_scan_hint("process"),
                 key="other-users-access-denied",
             )
         )

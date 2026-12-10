@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guard"
+version = "0.1.0"
+description = "Personal security and system health CLI tool"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "psutil",
+    "rich",
+    "requests",
+]
+
+[project.scripts]
+guard = "guard:main"
+
+[tool.setuptools]
+py-modules = ["guard"]
+packages = ["modules"]
+

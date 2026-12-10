@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 
+from modules.browse import run_browse_check, run_browse_history, run_browse_set_key
 from modules.code import ONLY_CHOICES, run_code
 from modules.explain import run_explain
 from modules.fix import run_fix
@@ -282,6 +283,51 @@ def build_parser() -> argparse.ArgumentParser:
         help="Execute the fix after confirmation (default is dry run)",
     )
 
+    # Implemented subcommand: browse
+    browse_parser = subparsers.add_parser(
+        "browse",
+        help="Check URLs offline and inspect browser history safely",
+    )
+    browse_sub = browse_parser.add_subparsers(dest="browse_command", metavar="ACTION")
+
+    browse_check_parser = browse_sub.add_parser(
+        "check",
+        help="Check a URL locally without contacting it",
+    )
+    browse_check_parser.add_argument(
+        "url",
+        metavar="URL",
+        help="URL to inspect locally",
+    )
+    browse_check_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output URL check result as JSON",
+    )
+
+    browse_hist_parser = browse_sub.add_parser(
+        "history",
+        help="Check local browser history domains against offline rules",
+    )
+    browse_hist_parser.add_argument(
+        "--days",
+        type=positive_int,
+        default=7,
+        help="Number of days of history to inspect (default: 7)",
+    )
+    browse_hist_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output browser history findings as JSON",
+    )
+
+    browse_sub.add_parser(
+        "set-key",
+        help="Store your free abuse.ch Auth-Key in ~/.guard/config.ini (chmod 600)",
+    )
+
     return parser
 
 
@@ -359,6 +405,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             finding_id=args.finding_id,
             execute=args.execute,
         )
+
+    if args.command == "browse":
+        if args.browse_command == "check":
+            return run_browse_check(url=args.url, as_json=args.as_json)
+        if args.browse_command == "history":
+            return run_browse_history(days=args.days, as_json=args.as_json)
+        if args.browse_command == "set-key":
+            return run_browse_set_key()
+        parser.parse_args(["browse", "--help"])
+        return 0
 
     return 0
 

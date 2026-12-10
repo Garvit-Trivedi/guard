@@ -383,13 +383,14 @@ def test_access_denied_other_user_produces_info_not_warning() -> None:
         exe_access_denied=True,
     )
 
-    with patch("modules.procs._current_username", return_value="current_tester"):
-        with patch("modules.procs._is_root_user", return_value=False):
-            with patch(
-                "modules.procs._stream_processes",
-                return_value=iter([other_1, other_2, own_denied]),
-            ):
-                findings = procs.collect_findings(cpu_sample_interval=0.0)
+    with patch("modules.utils.shutil.which", return_value=None):
+        with patch("modules.procs._current_username", return_value="current_tester"):
+            with patch("modules.procs._is_root_user", return_value=False):
+                with patch(
+                    "modules.procs._stream_processes",
+                    return_value=iter([other_1, other_2, own_denied]),
+                ):
+                    findings = procs.collect_findings(cpu_sample_interval=0.0)
 
     warnings = [f for f in findings if f.level == Severity.WARNING]
     infos = [f for f in findings if f.level == Severity.INFO]
@@ -403,12 +404,29 @@ def test_access_denied_other_user_produces_info_not_warning() -> None:
 
 
 def test_fix_text_and_sudo_user_reports_dir(tmp_path: Path) -> None:
-    """Firewall root fix uses python path and SUDO_USER controls reports dir."""
+    """Firewall root fix adapts to installed guard binary and SUDO_USER controls reports dir."""
     root_err = SimpleNamespace(returncode=1, stdout="", stderr="ERROR: You need to be root")
-    with patch("modules.syscheck.sys.platform", "linux"):
-        with patch("modules.syscheck._run_readonly_cmd", side_effect=[root_err, None, None]):
-            fw_findings = syscheck.check_firewall_linux()
+    with patch("modules.utils.shutil.which", return_value=None):
+        with patch("modules.syscheck.sys.platform", "linux"):
+            with patch("modules.syscheck._run_readonly_cmd", side_effect=[root_err, None, None]):
+                fw_findings = syscheck.check_firewall_linux()
     assert fw_findings[0].fix == "sudo $(which python) guard.py scan"
+
+    with patch("modules.utils.shutil.which", return_value="/usr/local/bin/guard"):
+        with patch("modules.syscheck.sys.platform", "linux"):
+            with patch("modules.syscheck._run_readonly_cmd", side_effect=[root_err, None, None]):
+                fw_installed = syscheck.check_firewall_linux()
+        with patch("modules.procs._current_username", return_value="current_tester"):
+            with patch("modules.procs._is_root_user", return_value=False):
+                with patch(
+                    "modules.procs.psutil.process_iter",
+                    return_value=[_mock_psutil_proc(90, "rootproc", "root", ["/usr/sbin/rootproc"])],
+                ):
+                    proc_installed = [
+                        f for f in procs.collect_findings(cpu_sample_interval=0.0) if f.level == Severity.INFO
+                    ]
+    assert fw_installed[0].fix == "sudo $(which guard) scan --area system"
+    assert proc_installed[0].fix == "sudo $(which guard) scan --area process"
 
     fake_pw = SimpleNamespace(pw_dir=str(tmp_path))
     with patch.dict("os.environ", {"SUDO_USER": "realuser"}):

@@ -40,18 +40,45 @@ def update_blocklist(
         if age_seconds < MAX_CACHE_AGE_SECONDS:
             return feodo_path
 
+    out_console = Console(stderr=True) if use_stderr else console
+    fallback_note = (
+        "Using cached blocklist."
+        if feodo_path.exists()
+        else "No cached blocklist available."
+    )
+
     try:
         response = requests.get(FEODO_URL, timeout=REQUEST_TIMEOUT_SECONDS)
+        status_code = getattr(response, "status_code", None)
+        if status_code in (401, 403, 410):
+            out_console.print(
+                Text(
+                    f"Warning: Feodo returned HTTP {status_code} (unavailable). {fallback_note}",
+                    style=SEVERITY_COLORS[Severity.WARNING],
+                )
+            )
+            return feodo_path if feodo_path.exists() else None
         response.raise_for_status()
         feodo_path.write_text(response.text, encoding="utf-8")
         return feodo_path
+    except requests.HTTPError as exc:
+        err_status = getattr(exc.response, "status_code", None) if exc.response is not None else None
+        if err_status in (401, 403, 410):
+            out_console.print(
+                Text(
+                    f"Warning: Feodo returned HTTP {err_status} (unavailable). {fallback_note}",
+                    style=SEVERITY_COLORS[Severity.WARNING],
+                )
+            )
+        else:
+            out_console.print(
+                Text(
+                    f"Warning: Could not download blocklist ({exc}). {fallback_note}",
+                    style=SEVERITY_COLORS[Severity.WARNING],
+                )
+            )
+        return feodo_path if feodo_path.exists() else None
     except (requests.RequestException, OSError) as exc:
-        out_console = Console(stderr=True) if use_stderr else console
-        fallback_note = (
-            "Using cached blocklist."
-            if feodo_path.exists()
-            else "No cached blocklist available."
-        )
         out_console.print(
             Text(
                 f"Warning: Could not download blocklist ({exc}). {fallback_note}",
@@ -69,6 +96,9 @@ def load_blocklist(blocklist_dir: Path | None = None) -> set[str]:
 
     ips: set[str] = set()
     for txt_file in sorted(target_dir.glob("*.txt")):
+        # Keep URLhaus domain blocklist separate from the IP blocklist.
+        if txt_file.name == "urlhaus.txt":
+            continue
         try:
             with txt_file.open("r", encoding="utf-8", errors="ignore") as handle:
                 for raw_line in handle:

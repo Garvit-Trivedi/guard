@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from enum import Enum
 from pathlib import Path
 
@@ -102,4 +103,13 @@ def mask_secrets_in_text(text: str) -> str:
     masked = _SECRET_LITERAL_RE.sub(_mask_assign, text)
     masked = _SECRET_UNQUOTED_RE.sub(_mask_unquoted, masked)
     return _KNOWN_TOKEN_RE.sub(_mask_token, masked)
+
+
+def sudo_scan_hint(area: str | None = None) -> str:
+    """Return a sudo scan command hint using installed 'guard' if present."""
+    if shutil.which("guard"):
+        if area:
+            return f"sudo $(which guard) scan --area {area}"
+        return "sudo $(which guard) scan"
+    return "sudo $(which python) guard.py scan"
 
