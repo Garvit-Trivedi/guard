@@ -14,6 +14,7 @@ AREA_PREFIXES: dict[str, str] = {
     "startup": "STR",
     "system": "SYS",
     "web": "WEB",
+    "code": "COD",
 }
 
 MAX_WARNING_DEDUCTION = 50
