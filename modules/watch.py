@@ -14,6 +14,13 @@ import psutil
 from rich.text import Text
 
 from modules.blocklist import load_blocklist
+from modules.health import (
+    HealthTracker,
+    append_health_sample,
+    collect_health_sample,
+    evaluate_health_alerts,
+    get_health_log_path,
+)
 from modules.net import scan_connections, scan_listening
 from modules.scan import _resolve_user_home
 from modules.startup import scan_startup
@@ -216,6 +223,7 @@ def run_watch(
     base_dir = guard_dir if guard_dir is not None else get_guard_dir()
     pidfile = base_dir / "watch.pid"
     log_path = base_dir / "watch.log"
+    health_path = get_health_log_path(guard_dir=base_dir)
 
     if not _acquire_pidfile(pidfile):
         return 2
@@ -224,6 +232,8 @@ def run_watch(
     seen_listeners = BoundedSeenSet(MAX_SEEN_ENTRIES)
     seen_startup = BoundedSeenSet(MAX_SEEN_ENTRIES)
     alert_dedup: dict[str, float] = {}
+    proc_cache: dict[int, psutil.Process] = {}
+    health_tracker = HealthTracker()
 
     blocklist: set[str] = set()
     last_blocklist_load = 0.0
@@ -302,6 +312,37 @@ def run_watch(
                                 cycle_alerts += 1
                 except Exception as exc:
                     _warn_check_failed("startup", exc)
+
+            # 4. Resource health sample + sustained spike alerts
+            try:
+                sample, pid_cpu_readings = collect_health_sample(
+                    proc_cache=proc_cache,
+                    now=now,
+                    ignore_cpu=False,
+                    exclude_pids={os.getpid()},
+                )
+                append_health_sample(health_path, sample)
+                health_alerts = evaluate_health_alerts(
+                    sample=sample,
+                    pid_cpu_readings=pid_cpu_readings,
+                    tracker=health_tracker,
+                    proc_cache=proc_cache,
+                )
+                if not is_baseline:
+                    for h_alert in health_alerts:
+                        if _emit_alert(
+                            h_alert.level,
+                            "resource",
+                            h_alert.message,
+                            h_alert.dedup_key,
+                            alert_dedup,
+                            log_path,
+                            notify,
+                            now,
+                        ):
+                            cycle_alerts += 1
+            except Exception as exc:
+                _warn_check_failed("resource health", exc)
 
             alerts_shown += cycle_alerts
             if not quiet:

@@ -160,6 +160,13 @@ def is_temp_path(exe: str) -> bool:
     return any(part in TEMP_DIRS for part in _get_dir_parts(exe))
 
 
+def is_downloads_path(exe: str) -> bool:
+    """Return True if exe is inside a Downloads folder (unless allowlisted)."""
+    if not exe or is_allowlisted(exe):
+        return False
+    return any(part in DOWNLOADS_DIRS for part in _get_dir_parts(exe))
+
+
 def rule_temp_folder(proc: ProcessRecord) -> tuple[Severity, str] | None:
     """Flag processes running from a Temp, AppData\\Local\\Temp, or /tmp folder."""
     if is_temp_path(proc.exe or ""):
@@ -169,10 +176,7 @@ def rule_temp_folder(proc: ProcessRecord) -> tuple[Severity, str] | None:
 
 def rule_downloads_folder(proc: ProcessRecord) -> tuple[Severity, str] | None:
     """Flag processes running from a Downloads folder with a warning."""
-    if not proc.exe or is_allowlisted(proc.exe):
-        return None
-
-    if any(part in DOWNLOADS_DIRS for part in _get_dir_parts(proc.exe)):
+    if is_downloads_path(proc.exe or ""):
         return (Severity.WARNING, "Runs from Downloads folder (is it installed properly?)")
     return None
 

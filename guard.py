@@ -4,12 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 from collections.abc import Sequence
 
+from modules.autostart import AUTOSTART_ACTIONS, run_autostart
 from modules.browse import run_browse_check, run_browse_history, run_browse_set_key
 from modules.code import ONLY_CHOICES, run_code
+from modules.doctor import run_doctor
 from modules.explain import run_explain
 from modules.fix import run_fix
+from modules.health import WHY_DEFAULT_LAST, run_why
 from modules.llm import DEFAULT_MODEL
 from modules.net import run_net
 from modules.procs import run_procs
@@ -17,6 +21,14 @@ from modules.scan import SCAN_AREAS, run_scan
 from modules.startup import run_startup
 from modules.watch import DEFAULT_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS, run_watch
 from modules.web import WEB_STACKS, run_web
+
+
+def get_guard_version() -> str:
+    """Return installed guard package version or 'dev' if metadata is unavailable."""
+    try:
+        return importlib.metadata.version("guard")
+    except importlib.metadata.PackageNotFoundError:
+        return "dev"
 
 
 def positive_int(value: str) -> int:
@@ -32,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="guard",
         description="Personal security and system health CLI.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {get_guard_version()}",
     )
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
 
@@ -328,6 +345,58 @@ def build_parser() -> argparse.ArgumentParser:
         help="Store your free abuse.ch Auth-Key in ~/.guard/config.ini (chmod 600)",
     )
 
+    # Implemented subcommand: doctor
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="Run read-only self-checks on guard configuration and health",
+    )
+    doctor_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output doctor check results as JSON",
+    )
+
+    # Implemented subcommand: autostart
+    autostart_parser = subparsers.add_parser(
+        "autostart",
+        help="Manage systemd user autostart for guard watch (Linux only)",
+    )
+    autostart_parser.add_argument(
+        "action",
+        choices=AUTOSTART_ACTIONS,
+        help="Action to perform: enable, disable, or status",
+    )
+    autostart_parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip interactive confirmation prompts",
+    )
+
+    # Implemented subcommand: why
+    why_parser = subparsers.add_parser(
+        "why",
+        help="Analyze recorded resource spikes, crashes, and top offender processes",
+    )
+    why_parser.add_argument(
+        "--last",
+        type=positive_int,
+        default=WHY_DEFAULT_LAST,
+        metavar="N",
+        help=f"Analyze the last N recorded samples (default: {WHY_DEFAULT_LAST})",
+    )
+    why_parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Take one fresh sample now and display current top processes",
+    )
+    why_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output health analysis as JSON",
+    )
+
     return parser
 
 
@@ -415,6 +484,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_browse_set_key()
         parser.parse_args(["browse", "--help"])
         return 0
+
+    if args.command == "doctor":
+        return run_doctor(as_json=args.as_json)
+
+    if args.command == "autostart":
+        return run_autostart(action=args.action, yes=args.yes)
+
+    if args.command == "why":
+        return run_why(last=args.last, live=args.live, as_json=args.as_json)
 
     return 0
 

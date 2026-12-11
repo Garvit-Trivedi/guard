@@ -9,7 +9,7 @@ import requests
 from rich.console import Console
 from rich.text import Text
 
-from modules.utils import SEVERITY_COLORS, Severity, console
+from modules.utils import SEVERITY_COLORS, Severity, console, resolve_user_home
 
 FEODO_URL = "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"
 FEODO_FILENAME = "feodo.txt"
@@ -18,8 +18,8 @@ REQUEST_TIMEOUT_SECONDS = 10
 
 
 def get_blocklist_dir() -> Path:
-    """Return ~/.guard/blocklists/ and create it if it does not exist."""
-    blocklist_dir = Path.home() / ".guard" / "blocklists"
+    """Return ~/.guard/blocklists/ (respecting SUDO_USER) and create it if missing."""
+    blocklist_dir = resolve_user_home() / ".guard" / "blocklists"
     blocklist_dir.mkdir(parents=True, exist_ok=True)
     return blocklist_dir
 
